@@ -95,6 +95,39 @@ class FeedbackCheckoutTest(unittest.TestCase):
         self.prepare()
         self.assertEqual((self.repo / ".git").stat().st_ino, index)
 
+    def test_model_rename_reaches_checkouts_made_by_older_versions(self):
+        """1.9.7 selected only model.npz. Until the add-on is updated it must
+        keep its last model; afterwards the same clone delivers the new one."""
+        with patch.object(checkout, "MODEL", "scripts/ocr/model.npz"):
+            write(self.remote, checkout.MODEL, b"1.9.7 model")
+            git(self.remote, "rm", "-q", "--cached", "scripts/ocr/model_v2.npz")
+            git(self.remote, "add", checkout.MODEL)
+            git(self.remote, "commit", "-qm", "1.9.7")
+            git(self.remote, "branch", "-f", "feedback")
+            self.prepare()
+            published = self.root / "model.npz"  # run.sh hard-links the model
+            os.link(self.repo / checkout.MODEL, published)
+            git(self.remote, "switch", "-q", "feedback")
+            git(self.remote, "rm", "-q", checkout.MODEL)
+            write(self.remote, "scripts/ocr/model_v2.npz", b"compact model")
+            git(self.remote, "add", "scripts")
+            git(self.remote, "commit", "-qm", "compact format")
+            git(self.remote, "switch", "-q", "main")
+            self.prepare()
+            write(self.samples, "seg/before.jpg", b"frame")
+            self.run_sync()
+            self.assertEqual(published.read_bytes(), b"1.9.7 model")
+        clone = (self.repo / ".git").stat().st_ino
+        self.prepare()
+        write(self.samples, "seg/after.jpg", b"frame")
+        self.run_sync()
+        self.assertEqual((self.repo / checkout.MODEL).read_bytes(), b"compact model")
+        self.assertEqual((self.repo / ".git").stat().st_ino, clone)
+        tree = git(self.remote, "ls-tree", "-r", "--name-only", "feedback").splitlines()
+        self.assertLessEqual({"training-data/seg/before.jpg", "training-data/seg/after.jpg",
+                              checkout.MODEL}, set(tree))
+        self.assertNotIn("scripts/ocr/model.npz", tree)
+
     def test_restart_between_renames_and_retention_without_samples(self):
         self.prepare()
         self.repo.rename(self.repo.with_suffix(".retired"))

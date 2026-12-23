@@ -91,14 +91,15 @@ if bashio::config.true 'git_sync_enabled'; then
             export GIT_SSH_COMMAND='ssh -i /data/git/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
             FEEDBACK_REPO=/data/feedback-repo
             GIT_SYNC_INTERVAL=$(bashio::config 'git_sync_interval_s')
-            export MODEL_FILE=/data/git/model.npz
+            export MODEL_FILE=/data/git/model_v2.npz
+            rm -f /data/git/model.npz  # Format bis 1.9.7, ~100 MB
             if [ ! -f "$MODEL_FILE" ]; then
-                ln -sf /app/scripts/ocr/model.npz "$MODEL_FILE"
+                ln -sf /app/scripts/ocr/model_v2.npz "$MODEL_FILE"
             fi
             # Pin the last model across clone failures and rotation. Both
             # paths live under /data, so a hard link costs no second copy.
             publish_model() {
-                local model="$FEEDBACK_REPO/scripts/ocr/model.npz"
+                local model="$FEEDBACK_REPO/scripts/ocr/model_v2.npz"
                 if [ -f "$model" ] && [ ! "$model" -ef "$MODEL_FILE" ]; then
                     if [ ! "$model" -ef "$MODEL_FILE.next" ]; then
                         ln -f "$model" "$MODEL_FILE.next" || return 1

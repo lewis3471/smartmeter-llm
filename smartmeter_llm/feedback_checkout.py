@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-MODEL = "scripts/ocr/model.npz"
+MODEL = "scripts/ocr/model_v2.npz"
 # Git keeps locally produced evidence blobs even after their successful push.
 MIN_ROTATE_KIB = 256 * 1024
 
@@ -37,6 +37,9 @@ def prepare(repo: Path, url: str, branch: str):
             raise ValueError(f"{repo}: origin/branch differ from the configured feedback target")
         limit = int(git(repo, "config", "--int", "--default", "0", "--get", "smartmeter.rotateKiB"))
         if limit and object_kib(repo) < limit:
+            # Checkouts made by 1.9.7 still select the retired model.npz.
+            if git(repo, "sparse-checkout", "list") != "/" + MODEL:
+                git(repo, "sparse-checkout", "set", "--no-cone", "/" + MODEL)
             return
         # Let the regular sync finish interrupted uploads before replacing this
         # clone. Include ignored files, local branches, tags and the stash.

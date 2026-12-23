@@ -158,23 +158,6 @@ def prep_cell(cell: np.ndarray) -> np.ndarray:
     return c.ravel()
 
 
-def shifted_variants(vec: np.ndarray, cell_w: int = 20,
-                     shifts=(-1, 1)) -> list[np.ndarray]:
-    """Horizontal verschobene Kopien eines Zellen-Vektors (nur fuers Training):
-    dieselbe Ziffer sitzt je nach Box-Position leicht versetzt — mit den
-    Varianten in der kNN-Basis generalisiert sie ueber alle Positionen."""
-    img = vec.reshape(-1, cell_w)
-    out = []
-    for s in shifts:
-        v = np.roll(img, s, axis=1)
-        if s > 0:
-            v[:, :s] = 0.0
-        else:
-            v[:, s:] = 0.0
-        out.append(v.ravel())
-    return out
-
-
 def minus_ratio(cell: np.ndarray) -> float:
     """Dunkle Masse Mittelband vs. aussen. Minus-Zellen: >0.75 (p5=0.57),
     echte Blanks: <0.3 (p95=0.31). Dazwischen: unsicher."""

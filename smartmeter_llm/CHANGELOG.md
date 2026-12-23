@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.8
+
+- NEUES OCR-MODELL: Seit dem 5.12. (Zählerstand 38.000) las das lokale OCR
+  die 8 an dritter Stelle als 6, weil sie dort im Training nie vorkam. Der
+  Segment-Schiedsrichter fing das ab, aber hunderte Male am Tag. Auf den
+  gespeicherten Bildern vom 21. bis 23.12. las das alte Modell 95 von 1.997
+  kWh-Zeilen richtig; ein nur bis 20.12. trainiertes neues 1.990. Diese
+  Bilder sind überwiegend solche, bei denen das alte Modell abgelehnt wurde.
+- KLEINERE MODELLDATEI (Issue #16): 21 statt 96 MiB, bei praktisch gleicher Zahl
+  gelernter Zellen. Die Datei enthielt jede Ziffer dreifach (Original und
+  zwei verschobene Kopien); die Kopien entstehen jetzt beim Laden. Sie heißt
+  nun `model_v2.npz`. Ältere Add-on-Versionen behalten bis zum Update ihr
+  letztes Modell.
+- Das Training bricht ab, bevor es ein Modell über 50 MiB schreibt. GitHub
+  lehnt Dateien ab 100 MiB ab, das fiel bisher erst beim Push auf.
+- Das Training dauert auf dem Mac unter einer Minute. Die wöchentliche
+  Prüfung auf GitHub lief zuletzt zweimal ins Zeitlimit von 20 Minuten.
+
 ## 1.9.7
 
 - Der NUC lädt für den Feedback-Sync nur den aktuellen Commit, die

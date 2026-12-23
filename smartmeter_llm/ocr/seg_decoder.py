@@ -33,7 +33,7 @@ Ergebnis auf training-data/auto (373 Bilder, 3308 Zellen):
 
 Nutzung:
     sys.path fuer scripts/ocr setzen, dann
-    r = SegReader(anchor_ref)          # anchor aus model.npz oder Referenzbild
+    r = SegReader(anchor_ref)          # anchor aus model_v2.npz oder Referenzbild
     labels, confs, debug = r.read_cells(gray_1024x768)
 
 Eval:  .venv/bin/python /tmp/seg_decoder.py [training-data/auto]
@@ -369,7 +369,7 @@ class SegReader:
 
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "training-data" / "auto"
-    m = np.load(REPO / "scripts" / "ocr" / "model.npz")
+    m = np.load(REPO / "scripts" / "ocr" / "model_v2.npz")
     reader = SegReader(anchor_ref=m["anchor"])
 
     files = sorted(root.glob("*.json"))
