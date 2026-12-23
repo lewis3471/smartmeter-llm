@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.9
+
+- NEUE ZIFFER OHNE RETRAIN: Kommt eine Ziffer an einer Stelle zum ersten Mal
+  vor (nächster Fall: die 9 bei 39.000 kWh), nutzt das lokale OCR den letzten
+  Zählerstand. Sie zählt, wenn sie genau diesen Stand oder einen mehr ergibt
+  und zum Bild passt. Ziffern, die das Modell an der Stelle schon kennt,
+  überstimmt der Stand nie. Nachgespielt mit dem Modell vom 18.11. auf 600
+  Bildern mit 38.xxx kWh: 98 statt 6 % richtig. Bei absichtlich falschem
+  Stand wurde keines von 1.300 Bildern falsch übernommen.
+- Solche Bilder prüft weiter der Segment-Dekoder und sichert höchstens eins
+  pro Minute fürs Training. Der Sensor „OCR Retrain fällig" meldet sich
+  also auch künftig; ein Retrain bleibt sinnvoll, eilt aber nicht mehr.
+
 ## 1.9.8
 
 - NEUES OCR-MODELL: Seit dem 5.12. (Zählerstand 38.000) las das lokale OCR

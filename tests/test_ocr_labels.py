@@ -98,6 +98,51 @@ def test_neue_ziffer_kommt_ueber_den_rueckfall():
     check("klar_besserer_rueckfall_gewinnt", p[3] == "3", str(p))
 
 
+def _wechsel_auf_38000(achter_im_kasten=0, fremde_acht=0.945, stelle5="0"):
+    """Display 038000, Kasten 2 kannte bisher nur die 6 (Kosinus 0.95 zur
+    gezeigten 8). Achsen: 0 = die gezeigte 8, 1-3 = uebrige Ziffern."""
+    import numpy as np
+    e = np.eye(8, dtype=np.float32)
+    ziffer = {"0": e[1], "3": e[2], "9": e[3]}
+    basis = [(sl, d, ziffer[d]) for sl, d in
+             ((0, "0"), (1, "3"), (3, "0"), (4, "0"), (5, stelle5)) for _ in range(3)]
+    basis += [(2, "6", _vek(0.95, 4))] * 3
+    basis += [(3, "8", _vek(fremde_acht, 5))] * 3
+    basis += [(2, "8", _vek(0.90, 6))] * (3 * achter_im_kasten)
+    zellen = [ziffer["0"], ziffer["3"], e[0], ziffer["0"], ziffer["0"], ziffer[stelle5]]
+    return _leser(basis), zellen
+
+
+def _lies(leser, zellen, expected=()):
+    pred, conf = leser._predict(zellen, expected)
+    return "".join(pred), conf, leser.new_digit
+
+
+def test_neue_ziffer_mit_erwartetem_stand():
+    """5.12.2026: Stand 38.000, die erste 8 an Stelle 3 las sich als 6."""
+    r, z = _wechsel_auf_38000()
+    check("ohne_stand_bleibt_es_die_6", _lies(r, z)[0] == "036000", str(_lies(r, z)))
+    for name, stand in (("gleicher_stand", 38000), ("einer_mehr", 37999)):
+        text, conf, neu = _lies(r, z, (stand, stand + 1))
+        check(f"{name}_liest_die_8", text == "038000" and neu, text)
+        check(f"{name}_konfidenz_der_neuen_ziffer", abs(conf - 0.945) < 1e-3, str(conf))
+    _lies(r, z)
+    check("merker_gilt_nur_fuer_die_letzte_lesung", not r.new_digit)
+
+
+def test_erwarteter_stand_ueberstimmt_keine_bekannten_ziffern():
+    """Sonst bestaetigt sich ein falscher Stand selbst (26.07.)."""
+    r, z = _wechsel_auf_38000(achter_im_kasten=50)
+    check("ziffer_mit_eigenen_beispielen", _lies(r, z, (38000, 38001))[0] == "036000")
+    r, z = _wechsel_auf_38000(achter_im_kasten=49)
+    check("wenige_beispiele_sperren_nicht", _lies(r, z, (38000, 38001))[0] == "038000")
+    r, z = _wechsel_auf_38000(fremde_acht=0.93)
+    check("bild_muss_die_ziffer_stuetzen", _lies(r, z, (38000, 38001))[0] == "036000")
+    r, z = _wechsel_auf_38000(stelle5="9")
+    text, _, neu = _lies(r, z, (38000, 38001))
+    check("andere_stelle_widerspricht", text == "036009" and not neu, text)
+
+
 for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
     print(f"\n{fn.__name__}:")
     fn()
