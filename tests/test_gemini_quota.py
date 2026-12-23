@@ -254,7 +254,7 @@ def t_lokal_laeuft_weiter():
     saved_mode, saved_reader = mr.READER_MODE, mr._local_reader
 
     class Lokal:
-        def read(self, img):
+        def read(self, img, expected=()):
             return {"kwh": 35891, "w": -52}, 0.99
 
     try:

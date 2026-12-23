@@ -34,6 +34,17 @@ MODEL_FILE = Path(os.environ.get("MODEL_FILE",
 # Dekoder abfaengt, bis ein Retrain sie kennt).
 FALLBACK_MARGIN = 0.005
 
+# Neue Ziffer an einer Stelle (38.000 am 5.12.2026: die erste 8 an Stelle 3).
+# Aus dem Bild allein ist das nicht loesbar: jede Marge, die die neue Ziffer
+# durchlaesst, kippt an anderer Stelle bekannte Ziffern (s.o.). Der Aufrufer
+# kennt aber den Zaehlerstand. Eine Ziffer mit weniger als NEW_DIGIT_CELLS
+# eigenen Beispielen darf deshalb gewinnen, wenn sie genau den erwarteten
+# Stand ergibt und in den anderen Kaesten mindestens so gut passt (Marge).
+# Nachgespielt an den echten Wechseln auf 37.000 und 38.000: 100 % erkannt;
+# bei falschem Stand laesst die Regel 2-6 % der falschen Ziffern durch.
+NEW_DIGIT_CELLS = 50
+NEW_DIGIT_MARGIN = -0.01
+
 
 class LocalReader:
     def __init__(self, model_file: Path | None = None, k: int = 3):
@@ -43,6 +54,7 @@ class LocalReader:
         self.ex = Extractor()
         self.ex._anchor_ref = anchor
         self._slot_idx: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        self.new_digit = False  # letzte Lesung brauchte den erwarteten Stand
 
     def _kandidaten(self, slot: int) -> tuple[np.ndarray, np.ndarray]:
         """(eigener Kasten, Rueckfall) als Zeilen der kNN-Basis — haengt nur
@@ -57,7 +69,30 @@ class LocalReader:
             self._slot_idx[slot] = (own, fb)
         return self._slot_idx[slot]
 
-    def _predict(self, cells) -> tuple[list[str], float]:
+    def _expected_digits(self, S, pred, expected) -> dict[int, tuple[str, float]]:
+        """{Stelle: (Ziffer, Konfidenz)}, die aus pred einen erwarteten Stand
+        machen — leer, wenn pred schon passt oder eine Stelle dagegen spricht."""
+        targets = [f"{kwh:06d}" for kwh in expected]
+        if "".join(pred[:6]) in targets:
+            return {}
+        for target in targets:
+            fixes = {}
+            for slot in range(6):
+                digit = target[slot]
+                if pred[slot] == digit:
+                    continue
+                own, same = self.slots == slot, self.y == digit
+                others = S[same & ~own, slot]
+                # Basis enthaelt jede Ziffernzelle dreifach (Shift-Varianten)
+                if ((own & same).sum() >= 3 * NEW_DIGIT_CELLS or len(others) < self.k
+                        or others.max() <= S[own, slot].max(initial=-1) + NEW_DIGIT_MARGIN):
+                    break
+                fixes[slot] = (digit, float(np.partition(others, -self.k)[-self.k:].mean()))
+            else:
+                return fixes
+        return {}
+
+    def _predict(self, cells, expected=()) -> tuple[list[str], float]:
         F = np.array([prep_cell(c) for c in cells], np.float32)
         F /= np.linalg.norm(F, axis=1, keepdims=True) + 1e-9
         S = self.X @ F.T  # alle Zellen in einem Matrixprodukt
@@ -84,13 +119,20 @@ class LocalReader:
                     p = "_"
             pred.append(p)
             confs.append(float(values.mean()))
+        fixes = self._expected_digits(S, pred, expected)
+        self.new_digit = bool(fixes)
+        for slot, (digit, conf) in fixes.items():
+            pred[slot], confs[slot] = digit, conf
         return pred, float(min(confs))
 
-    def read(self, img) -> tuple[dict, float]:
+    def read(self, img, expected=()) -> tuple[dict, float]:
+        """expected: Zaehlerstaende, die das Display zeigen darf (letzter
+        Stand und einer mehr). Wirkt nur auf Ziffern, die an ihrer Stelle
+        noch kaum vorkamen, siehe NEW_DIGIT_CELLS."""
         if isinstance(img, (bytes, bytearray)):
             img = cv2.imdecode(np.frombuffer(img, np.uint8), cv2.IMREAD_GRAYSCALE)
         kwh_cells, w_cells = self.ex.cells(img)
-        labels, conf = self._predict(kwh_cells + w_cells)
+        labels, conf = self._predict(kwh_cells + w_cells, expected)
         kwh_s = "".join(labels[:6])
         w_s = "".join(labels[6:])
         digits = (kwh_s + w_s).replace("_", "")

@@ -805,8 +805,20 @@ def seg_confirm(expected_lo: int, expected_hi: int,
         return None
 
 
-def read_meter(cycle: int = 0) -> tuple[dict, str]:
-    """Snapshot holen und lesen. -> (Lesung, Quelle 'local c=0.97'/'gemini')."""
+def save_new_digit(kwh: int):
+    """Lesung mit einer an dieser Stelle neuen Ziffer als Trainingsbild
+    sichern, hoechstens einmal pro Minute.
+
+    Solche Bilder entstanden bisher nur, WEIL der Leser scheiterte und der
+    Segment-Dekoder einsprang. Der bleibt die Quelle des Labels: er prueft
+    das Bild unabhaengig vom kNN, sichert es und meldet den Retrain-Bedarf."""
+    if time.time() - _last_seg_save >= 60:
+        seg_confirm(kwh, kwh)
+
+
+def read_meter(cycle: int = 0, kwh: int | None = None) -> tuple[dict, str]:
+    """Snapshot holen und lesen. -> (Lesung, Quelle 'local c=0.97'/'gemini').
+    kwh: letzter akzeptierter Stand, hilft dem Leser bei neuen Ziffern."""
     global _last_gemini_call
     img = get_snapshot()
     # Schwarzes Bild = LED aus (externe Automation?) -> LED neu setzen,
@@ -818,7 +830,8 @@ def read_meter(cycle: int = 0) -> tuple[dict, str]:
     if _local_reader is not None:
         local, conf, err = None, 0.0, None
         try:
-            local, conf = _local_reader.read(img)
+            local, conf = _local_reader.read(
+                img, () if kwh is None else (kwh, kwh + MAX_KWH_STEP))
         except ValueError as e:
             if "Segmenttest" in str(e):
                 raise  # eindeutig, Gemini braucht's nicht zu bestaetigen
@@ -3478,7 +3491,8 @@ def main(once: bool = False):
         reading = None
         try:
             state["cycle"] = state.get("cycle", 0) + 1
-            reading, source = read_meter(state["cycle"])
+            reading, source = read_meter(state["cycle"], state.get("kwh"))
+            read_kwh = reading["kwh"]
             # Watchdog gegen den STILLEN Fehler: liest das kNN dauerhaft
             # falsch, passt alles zusammen und nichts loest aus. Alle
             # SEG_WATCH_EVERY Zyklen prueft der unabhaengige Segment-Dekoder
@@ -3510,6 +3524,9 @@ def main(once: bool = False):
             reading, source = guard_kwh(reading, source, state)
             state.update(reading)
             state["kwh_ts"] = time.time()
+            if (source.startswith("local") and _local_reader.new_digit
+                    and reading["kwh"] == read_kwh):
+                save_new_digit(read_kwh)
             state["failures"] = 0
             w_hist.append(reading["w"])
             del w_hist[:-3]
