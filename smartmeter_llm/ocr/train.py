@@ -3,7 +3,7 @@
 
 Klassifikator: k-Nearest-Neighbor (Kosinus) auf normalisierten Digit-Zellen.
 Bei fester Kamera und 7-Segment-LCD reicht das (>99% Zellen-Accuracy) und
-laeuft in Millisekunden. Ausgabe: scripts/ocr/model.npz + Accuracy-Report.
+laeuft in Millisekunden. Ausgabe: scripts/ocr/model_v2.npz + Accuracy-Report.
 
 Nutzung: .venv/bin/python scripts/ocr/train.py [samples-dir]
 Regelmaessig neu trainieren, wenn neue Samples da sind — insbesondere nach
@@ -13,16 +13,19 @@ Disagreements (samples/disagreements/) im Hybrid-Betrieb.
 import json
 import sys
 from collections import Counter
+from multiprocessing import Pool
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from extractor import Extractor, labels_for, minus_ratio, prep_cell, shifted_variants  # noqa: E402
+from extractor import Extractor, labels_for, minus_ratio, prep_cell  # noqa: E402
 from local_reader import FALLBACK_MARGIN  # noqa: E402
+from model_io import (MODEL_NAME, ModelTooLarge, augment, dequantize,  # noqa: E402
+                      quantize, save)
 
-MODEL_FILE = Path(__file__).with_name("model.npz")
+MODEL_FILE = Path(__file__).with_name(MODEL_NAME)
 FAILS_DIR = Path(__file__).with_name("train_fails")
 
 
@@ -71,30 +74,45 @@ def clean(samples):
     return good, n - len(good)
 
 
+_ex = None  # Extractor je Worker-Prozess
+
+
+def _worker_init(cfg, anchor):
+    global _ex
+    cv2.setNumThreads(1)  # sonst konkurrieren die Prozesse um dieselben Kerne
+    _ex = Extractor(cfg)
+    _ex._anchor_ref = anchor
+
+
+def _zellen(sample):
+    """Ein Bild -> [(Vektor, Label, Slot)], None = Label nicht abbildbar."""
+    img_path, reading = sample
+    lbl = labels_for(reading)
+    if lbl is None:
+        return None
+    kwh_cells, w_cells = _ex.cells(cv2.imread(str(img_path)))
+    # Label-Audit: widerspricht die Minus-Geometrie dem (Gemini-)Label
+    # der W-Zeile, ist das Vorzeichen im Label vermutlich falsch ->
+    # W-Zeile dieses Samples nicht ins Training (kWh-Zeile bleibt)
+    w_labels = lbl[1]
+    for cell, label in zip(w_cells, w_labels):
+        r = minus_ratio(cell)
+        if (label == "_" and r > 0.75) or (label == "-" and r < 0.3):
+            w_labels = []
+            break
+    return [(prep_cell(cell), label, slot) for slot, (cell, label) in
+            enumerate(zip(kwh_cells + w_cells, lbl[0] + w_labels))]
+
+
 def collect(ex, subset):
-    X, y, slots = [], [], []
-    for img_path, reading in subset:
-        lbl = labels_for(reading)
-        if lbl is None:
-            continue
-        kwh_cells, w_cells = ex.cells(cv2.imread(str(img_path)))
-        # Label-Audit: widerspricht die Minus-Geometrie dem (Gemini-)Label
-        # der W-Zeile, ist das Vorzeichen im Label vermutlich falsch ->
-        # W-Zeile dieses Samples nicht ins Training (kWh-Zeile bleibt)
-        w_labels = lbl[1]
-        for cell, label in zip(w_cells, w_labels):
-            r = minus_ratio(cell)
-            if (label == "_" and r > 0.75) or (label == "-" and r < 0.3):
-                w_labels = []
-                break
-        for slot, (cell, label) in enumerate(
-                zip(kwh_cells + w_cells, lbl[0] + w_labels)):
-            X.append(prep_cell(cell))
-            y.append(label)
-            slots.append(slot)
-    X = np.array(X, np.float32)
+    """Zellen aller Bilder, in der Reihenfolge von subset, auf alle Kerne
+    verteilt."""
+    with Pool(initializer=_worker_init, initargs=(ex.cfg, ex._anchor_ref)) as pool:
+        zellen = [z for bild in pool.imap(_zellen, subset, chunksize=16)
+                  if bild for z in bild]
+    X = np.array([z[0] for z in zellen], np.float32)
     X /= np.linalg.norm(X, axis=1, keepdims=True) + 1e-9
-    return X, np.array(y), np.array(slots)
+    return X, np.array([z[1] for z in zellen]), np.array([z[2] for z in zellen])
 
 
 DEDUP_COS = 0.99
@@ -130,25 +148,33 @@ def dedup(X, y, slots, thr=DEDUP_COS):
     return X[keep], y[keep], slots[keep]
 
 
-def augment(X, y, slots):
-    """Shift-Varianten (+-1/2px) fuer Ziffern-Zellen in die kNN-Basis:
-    dieselbe Ziffer sitzt je Box leicht versetzt — so generalisiert sie
-    ueber alle Positionen (der Slot-Fallback matcht dann sauber)."""
-    ax, ay, aslot = [X], [y], [slots]
-    add_x, add_y, add_s = [], [], []
-    for vec, lab, sl in zip(X, y, slots):
-        if lab == "_":
-            continue
-        for v in shifted_variants(vec):
-            n = np.linalg.norm(v) + 1e-9
-            add_x.append(v / n)
-            add_y.append(lab)
-            add_s.append(sl)
-    if add_x:
-        ax.append(np.array(add_x, np.float32))
-        ay.append(np.array(add_y))
-        aslot.append(np.array(add_s))
-    return np.concatenate(ax), np.concatenate(ay), np.concatenate(aslot)
+def predict(Xtr, ytr, str_, X, slots, k=3, chunk=256):
+    """Wie LocalReader._predict: Beispiele aus demselben roten Kasten zuerst.
+    Ziffern, die dort nie vorkamen, fallen auf die anderen Kaesten zurueck —
+    aber nur, wenn die um FALLBACK_MARGIN besser passen (Begruendung dort).
+
+    Je Kasten in Bloecken: bis Dezember 2026 kopierte jede einzelne Zelle
+    die halbe Basis, das dauerte laenger als das ganze uebrige Training und
+    trieb den CI-Lauf ins 20-min-Limit."""
+    pred, conf = np.empty(len(X), ytr.dtype), np.empty(len(X))
+    for slot in np.unique(slots):
+        own = np.flatnonzero(str_ == slot)
+        fb = np.flatnonzero((str_ != slot) & ~np.isin(ytr, np.unique(ytr[own])))
+        Xown, Xfb, idx_all = Xtr[own], Xtr[fb], np.concatenate([own, fb])
+        frage = np.flatnonzero(slots == slot)
+        for c in range(0, len(frage), chunk):
+            zeilen = frage[c:c + chunk]
+            So, Sf = X[zeilen] @ Xown.T, X[zeilen] @ Xfb.T
+            for z, so, sf in zip(zeilen, So, Sf):
+                if len(fb) and (not len(own) or sf.max() > so.max() + FALLBACK_MARGIN):
+                    idx, scores = idx_all, np.concatenate([so, sf])
+                else:
+                    idx, scores = own, so
+                kk = min(k, len(scores))
+                row = np.argpartition(-scores, kk - 1)[:kk]
+                vals, cnt = np.unique(ytr[idx[row]], return_counts=True)
+                pred[z], conf[z] = vals[cnt.argmax()], scores[row].mean()
+    return pred, conf
 
 
 def main():
@@ -169,41 +195,14 @@ def main():
     entdoppelt = dedup(Xtr0, ytr0, str0)
     print(f"Dedup (Kosinus {DEDUP_COS}): {len(ytr0)} -> "
           f"{len(entdoppelt[1])} Zellen im Training")
-    Xtr, ytr, str_ = augment(*entdoppelt)
+    # Durch dieselbe uint8-Rundung wie die Modelldatei: das Gate misst, was
+    # ausgeliefert wird
+    Xtr, ytr, str_ = augment(dequantize(quantize(entdoppelt[0])), *entdoppelt[1:])
     print(f"Digit-Zellen: {len(ytr)} Training (mit Shift-Augmentierung), "
           f"{len(yte)} Test")
     print("Klassen:", dict(sorted(Counter(ytr).items())))
 
-    kandidaten = {}
-
-    def predict(X, slots, k=3):
-        # Wie LocalReader._predict: Beispiele aus demselben roten Kasten
-        # zuerst. Ziffern, die dort nie vorkamen, fallen auf die anderen
-        # Kaesten zurueck — aber nur, wenn die um FALLBACK_MARGIN besser
-        # passen (Begruendung dort).
-        pred, conf = [], []
-        for feature, slot in zip(X, slots):
-            if slot not in kandidaten:
-                present = set(ytr[str_ == slot])
-                kandidaten[slot] = (np.flatnonzero(str_ == slot),
-                                    np.flatnonzero((str_ != slot)
-                                                   & ~np.isin(ytr, list(present))))
-            own, fb = kandidaten[slot]
-            so = Xtr[own] @ feature
-            sf = Xtr[fb] @ feature
-            if len(fb) and (not len(own) or sf.max() > so.max() + FALLBACK_MARGIN):
-                idx, scores = np.concatenate([own, fb]), np.concatenate([so, sf])
-            else:
-                idx, scores = own, so
-            kk = min(k, len(scores))
-            row = np.argpartition(-scores, kk - 1)[:kk]
-            labels, values = ytr[idx[row]], scores[row]
-            vals, cnt = np.unique(labels, return_counts=True)
-            pred.append(vals[cnt.argmax()])
-            conf.append(float(values.mean()))
-        return np.array(pred), np.array(conf)
-
-    pred, conf = predict(Xte, ste)
+    pred, conf = predict(Xtr, ytr, str_, Xte, ste)
     acc = (pred == yte).mean()
     print(f"\nZellen-Accuracy (Holdout): {acc:.4f}  "
           f"(Conf min/median: {conf.min():.2f}/{np.median(conf):.2f})")
@@ -222,14 +221,16 @@ def main():
     else:
         print("End-to-End: übersprungen (kWh-only Labels im Holdout)")
 
-    # Finales Modell: ALLE Daten (Training+Holdout, entdoppelt, augmentiert)
-    # als kNN-Basis
-    Xall, yall, sall = augment(*dedup(np.concatenate([Xtr0, Xte]),
-                                      np.concatenate([ytr0, yte]),
-                                      np.concatenate([str0, ste])))
-    np.savez_compressed(MODEL_FILE, X=Xall.astype(np.float16), y=yall,
-                        slots=sall, anchor=ex._anchor_ref)
-    print(f"Modell ({len(yall)} Zellen) -> {MODEL_FILE}")
+    # Finales Modell: ALLE Daten (Training+Holdout, entdoppelt) als kNN-Basis;
+    # die Shift-Varianten erzeugt der Leser beim Laden
+    Xall, yall, sall = dedup(np.concatenate([Xtr0, Xte]),
+                             np.concatenate([ytr0, yte]),
+                             np.concatenate([str0, ste]))
+    try:
+        size = save(MODEL_FILE, Xall, yall, sall, ex._anchor_ref)
+    except ModelTooLarge as e:
+        sys.exit(f"FEHLER: {e}")
+    print(f"Modell ({len(yall)} Zellen, {size / 2**20:.1f} MiB) -> {MODEL_FILE}")
 
 
 if __name__ == "__main__":

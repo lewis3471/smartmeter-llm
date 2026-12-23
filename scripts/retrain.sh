@@ -28,8 +28,8 @@ if [ -z "$ACC" ]; then
 fi
 if ! $PY -c "exit(0 if float('$ACC') >= $GATE else 1)"; then
     echo "GATE VERLETZT: Holdout $ACC < $GATE — Modell wird NICHT gepusht." >&2
-    echo "Lokales model.npz pruefen oder verwerfen:" >&2
-    echo "    git checkout scripts/ocr/model.npz" >&2
+    echo "Lokales model_v2.npz pruefen oder verwerfen:" >&2
+    echo "    git checkout scripts/ocr/model_v2.npz" >&2
     exit 1
 fi
 

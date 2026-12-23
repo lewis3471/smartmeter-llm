@@ -89,7 +89,7 @@ python3 scripts/nuc_feedback_sync.py --samples /opt/smartmeter-llm/samples --pus
 `training-data/` is deliberately gitignored: it may contain meter images. The
 worker stages it explicitly, so it is versioned only by its dedicated commits.
 This gives the NUC and every checked-out deployment the same retrained
-`model.npz` without accidentally committing arbitrary local sample folders.
+`model_v2.npz` without accidentally committing arbitrary local sample folders.
 
 ### CI validation (read-only, no commit-back)
 
@@ -98,7 +98,7 @@ runs on every `ocr: sync evidence*` commit to `main`. It retrains the model on
 the evidence already in the commit and publishes the holdout accuracy as a run
 summary + commit annotation, failing the check below the configured floor
 (default `0.95`). It is **validation only**: it has `permissions: contents:
-read` and never commits or pushes `model.npz`, so the NUC worker stays the
+read` and never commits or pushes `model_v2.npz`, so the NUC worker stays the
 single writer of the model. This surfaces bad labels and training regressions
 without racing the local trainer. Trigger it manually from the Actions tab to
 set a custom `min_cell_acc` floor.
@@ -240,7 +240,7 @@ Dieses Repo ist ein **HA-Add-on-Repository** (`repository.yaml` +
    `smartmeter_llm/config.yaml` erhöhen → committen/pushen. HA zeigt dann
    einen Update-Knopf am Add-on
 
-Hinweis: Das OCR-Modell (`model.npz`) wird mitverteilt; nach einem
+Hinweis: Das OCR-Modell (`model_v2.npz`) wird mitverteilt; nach einem
 Retraining ebenfalls sync + Versions-Bump.
 
 ### 4b. Alternativ: Docker auf beliebigem Host
@@ -278,8 +278,13 @@ klassifiziert. Klassen: `0-9`, `-`, leer.
 **Training/Retraining** (nach neuen Samples, besonders Disagreements):
 
 ```bash
-.venv/bin/python scripts/ocr/train.py   # -> scripts/ocr/model.npz + Report
+.venv/bin/python scripts/ocr/train.py   # -> scripts/ocr/model_v2.npz + Report
 ```
+
+Die Modelldatei enthält nur die Original-Zellen als 8-Bit-Bilder, die
+verschobenen Kopien erzeugt der Leser beim Laden
+([scripts/ocr/model_io.py](scripts/ocr/model_io.py)). Über 50 MiB bricht das
+Training ab und lässt das bisherige Modell liegen (GitHub nimmt max. 100 MiB).
 
 Der Report zeigt Zellen-Accuracy, End-to-End-Quote und legt Fehlbilder in
 `scripts/ocr/train_fails/` ab. Falsch gelabelte Samples (Gemini-Fehler)

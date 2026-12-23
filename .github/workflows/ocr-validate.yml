@@ -1,7 +1,7 @@
 name: OCR validate
 
 # Validation-only CI: retrain on the evidence already in the commit and
-# report holdout accuracy. Does NOT commit or push model.npz — the
+# report holdout accuracy. Does NOT commit or push model_v2.npz — the
 # threshold-gated local trainer (make retrain on the Mac) stays the
 # single writer of the model. This only catches bad labels / training
 # regressions and surfaces the numbers for review.
@@ -35,9 +35,9 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    # Das Training waechst mit der Evidence: 8:39 min am 19.09., am
-    # 21.09. nach 9:00 min vom alten 10-min-Limit abgebrochen. Einmal pro
-    # Woche kosten 20 min Luft hoechstens ~40 min im Monat mehr.
+    # Am 14. und 21.12.2026 brach der Lauf hier ab: die Holdout-Auswertung
+    # in train.py kopierte pro Zelle die halbe kNN-Basis. Seit 1.9.8 rechnet
+    # sie in Bloecken. Laeuft das Limit wieder voll, erst dort nachsehen.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

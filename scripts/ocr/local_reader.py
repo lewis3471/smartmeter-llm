@@ -1,7 +1,7 @@
 """Lokaler LCD-Leser: kNN-Klassifikation der Digit-Zellen, kein Cloud-Call.
 
 Nutzung:
-    reader = LocalReader()          # laedt scripts/ocr/model.npz
+    reader = LocalReader()          # laedt scripts/ocr/model_v2.npz
     reading, conf = reader.read(jpeg_bytes)   # -> ({"kwh":..,"w":..}, 0..1)
 
 Wirft ValueError bei unlesbarem Display (z.B. Segmenttest, Leerbild).
@@ -16,11 +16,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from extractor import Extractor, minus_ratio, prep_cell  # noqa: E402
+from model_io import MODEL_NAME, load  # noqa: E402
 
 # MODEL_FILE per Env uebersteuerbar: im Add-on zeigt es auf das
 # git-gesyncte Modell im Feedback-Checkout (Hot-Reload bei Aenderung)
 MODEL_FILE = Path(os.environ.get("MODEL_FILE",
-                                 Path(__file__).with_name("model.npz")))
+                                 Path(__file__).with_name(MODEL_NAME)))
 
 # Rueckfall auf Beispiele ANDERER Kaesten (fuer Ziffern, die im eigenen
 # Kasten noch nie vorkamen) nur, wenn er um mehr als diese Kosinus-Marge
@@ -37,13 +38,10 @@ FALLBACK_MARGIN = 0.005
 class LocalReader:
     def __init__(self, model_file: Path | None = None, k: int = 3):
         model_file = model_file or MODEL_FILE
-        m = np.load(model_file, allow_pickle=False)
-        self.X = m["X"].astype(np.float32)  # ggf. float16-komprimiert gespeichert
-        self.y = m["y"]
-        self.slots = m["slots"] if "slots" in m.files else None
+        self.X, self.y, self.slots, anchor = load(model_file)
         self.k = k
         self.ex = Extractor()
-        self.ex._anchor_ref = m["anchor"]
+        self.ex._anchor_ref = anchor
         self._slot_idx: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     def _kandidaten(self, slot: int) -> tuple[np.ndarray, np.ndarray]:
@@ -52,14 +50,10 @@ class LocalReader:
         Frueher kostete das Maskieren samt Kopie von X[mask] 85 % der
         Lesezeit (214 von 250 ms beim Modell vom 23.09.2026)."""
         if slot not in self._slot_idx:
-            if self.slots is None:  # backwards-compatible with shipped model
-                own = np.arange(len(self.y))
-                fb = own[:0]
-            else:
-                present = set(self.y[self.slots == slot])
-                own = np.flatnonzero(self.slots == slot)
-                fb = np.flatnonzero((self.slots != slot)
-                                    & ~np.isin(self.y, list(present)))
+            present = set(self.y[self.slots == slot])
+            own = np.flatnonzero(self.slots == slot)
+            fb = np.flatnonzero((self.slots != slot)
+                                & ~np.isin(self.y, list(present)))
             self._slot_idx[slot] = (own, fb)
         return self._slot_idx[slot]
 

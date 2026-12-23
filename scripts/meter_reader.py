@@ -3356,7 +3356,7 @@ AUTO_TRAIN_HOUR = int(os.environ.get(
 
 
 def maybe_reload_model():
-    """Hot-Reload, wenn model.npz sich geaendert hat — z.B. durch den
+    """Hot-Reload, wenn die Modelldatei sich geaendert hat — z.B. durch den
     Feedback-Sync (eigenes Retraining oder git pull von anderer Maschine)."""
     global _local_reader, _model_mtime
     if _local_reader is None:
@@ -3417,7 +3417,7 @@ def maybe_retrain(state: dict):
                    if "Accuracy" in ln or "End-to-End" in ln]
         if r.returncode == 0:
             from local_reader import LocalReader
-            _local_reader = LocalReader()  # neues model.npz laden
+            _local_reader = LocalReader()  # neues Modell laden
             print(f"Auto-Retraining ok (+{n} Disagreements): "
                   f"{' | '.join(summary)}")
         else:

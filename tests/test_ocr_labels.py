@@ -61,15 +61,13 @@ def _leser(eintraege):
     """LocalReader auf einer kuenstlichen Basis: [(slot, label, vektor)].
     prep_cell wird zur Identitaet, damit die Kosinus-Werte exakt die
     konstruierten sind."""
-    import tempfile
     import numpy as np
     import local_reader as lr
-    X = np.array([v for _, _, v in eintraege], np.float32)
-    f = Path(tempfile.mkdtemp()) / "m.npz"
-    np.savez(f, X=X.astype(np.float16), y=np.array([l for _, l, _ in eintraege]),
-             slots=np.array([sl for sl, _, _ in eintraege]), anchor=np.zeros((2, 2)))
+    lr.load = lambda _: (np.array([v for _, _, v in eintraege], np.float32),
+                         np.array([l for _, l, _ in eintraege]),
+                         np.array([sl for sl, _, _ in eintraege]), np.zeros((2, 2)))
     lr.prep_cell = lambda c: np.asarray(c, np.float32).ravel()
-    return lr.LocalReader(f)
+    return lr.LocalReader()
 
 
 def _vek(cos, achse, n=8):
